@@ -15,6 +15,16 @@ class SpeedianceAuthError(SpeedianceAPIError):
 class SpeedianceProtocolError(SpeedianceAPIError):
     """Raised when the request shape no longer matches Speediance expectations."""
 
+
+class SpeedianceVersionError(SpeedianceAPIError):
+    """Raised when Speediance requires a newer app version."""
+
+
+# Below app 4.4.0, Speediance hides Vita from the library and rejects
+# workouts containing Vita with code 98 (reported by labatt in #3).
+APP_VERSION_CODE = "40400"
+
+
 class SpeedianceClient:
     PREFERRED_COACH_ID = 31  # Liz, matching Toby's Warrior 1 instructor preference.
 
@@ -58,13 +68,14 @@ class SpeedianceClient:
     def _get_library_cache_file(self):
         allow_flag = 1 if self.allow_monster_moves else 0
         base_dir = getattr(self, "base_dir", os.path.dirname(os.path.abspath(__file__)))
-        return os.path.join(base_dir, f"library_cache_v2_device{self.device_type}_allow{allow_flag}.json")
+        # v2 was populated before the client could see Vita exercises.
+        return os.path.join(base_dir, f"library_cache_v3_device{self.device_type}_allow{allow_flag}.json")
 
     def _build_headers(self, include_auth=False):
         headers = {
             "Host": self.host,
             "Timestamp": str(int(time.time() * 1000)),
-            "Versioncode": "40304",
+            "Versioncode": APP_VERSION_CODE,
             "Mobiledevices": '{"brand":"google","device":"emulator64_x86_64_arm64","deviceType":"sdk_gphone64_x86_64","os":"","os_version":"31","manufacturer":"Google"}',
             "Content-Type": "application/json",
             "User-Agent": "Dart/3.9 (dart:io)",
@@ -149,6 +160,12 @@ class SpeedianceClient:
                         retry_kwargs["headers"] = self._refresh_auth_headers(kwargs.get("headers"))
                         return self._request(method, url, retry_on_auth=False, **retry_kwargs)
                     raise SpeedianceAuthError(message)
+
+                if code == 98:
+                    raise SpeedianceVersionError(
+                        f"Speediance requires a newer app version than {APP_VERSION_CODE} (code 98). "
+                        "Update the workout manager to support the latest Speediance app version."
+                    )
 
                 if code == 1002:
                     raise SpeedianceProtocolError(message)
@@ -349,6 +366,8 @@ class SpeedianceClient:
             for cat in categories:
                 cat["filter_ids"] = str(cat.get("id"))
             return categories
+        except SpeedianceVersionError:
+            raise
         except Exception as e:
             print(f"Error fetching categories: {e}")
             return []
@@ -390,6 +409,8 @@ class SpeedianceClient:
                                     action['category_name'] = category['name']
                                     action['device_type'] = device_type
                                     all_basic_exercises.append(action)
+                    except SpeedianceVersionError:
+                        raise  # Do not cache a library missing an entire category.
                     except Exception as e:
                         print(f"Error fetching category {tab_id}: {e}")
 

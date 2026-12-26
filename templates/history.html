@@ -1,4 +1,8 @@
 {% extends "layout.html" %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='history-sets.css') }}">
+<script src="{{ url_for('static', filename='history-sets.js') }}"></script>
+{% endblock %}
 {% block content %}
 <div class="mb-6">
     <div class="flex justify-between items-center mb-4">
@@ -307,7 +311,9 @@
             const totalCap = ex.totalCapacity || 0;
             const rating = ex.actionRating;
             const isUnilateral = ex.isLeftRight === 1;
-            const isTimer = ex.completionMethod === 0;
+            const kind = HistorySets.kind(ex);
+            const isTimer = kind !== 'reps';
+            const isVita = kind === 'vita';
 
             // Score stars
             let ratingHtml = '';
@@ -323,14 +329,17 @@
                     setsHtml = `<div class="px-3 pb-3">
                         <div class="grid grid-cols-12 gap-1 text-[10px] uppercase text-gray-500 font-bold mb-1 px-1">
                             <div class="col-span-1 text-center">#</div>
-                            <div class="col-span-11">Duration</div>
+                            ${isVita ? '<div class="col-span-5">Reps</div><div class="col-span-6">Time</div>' : '<div class="col-span-11">Time</div>'}
                         </div>`;
                     sets.forEach((s, i) => {
-                        const dur = s.targetCount || s.time || 0;
+                        const t = HistorySets.timed(s);
+                        const time = t.skipped ? '<span class="text-gray-400">Skipped</span>' : t.held || !t.target
+                            ? `<span class="text-blue-300 font-medium">${fmtSeconds(t.seconds)}</span>`
+                            : `<span class="text-red-400 font-medium">${fmtSeconds(t.seconds)} of ${fmtSeconds(t.target)}</span>`;
                         setsHtml += `
                             <div class="grid grid-cols-12 gap-1 items-center bg-gray-800/50 rounded px-1 py-0.5 text-xs">
                                 <div class="col-span-1 text-center text-gray-500 font-mono">${i + 1}</div>
-                                <div class="col-span-11 text-blue-300 font-medium">${fmtSeconds(dur)}</div>
+                                ${isVita ? `<div class="col-span-5 text-white font-medium">${t.skipped ? '–' : t.reps}</div><div class="col-span-6">${time}</div>` : `<div class="col-span-11">${time}</div>`}
                             </div>`;
                     });
                     setsHtml += '</div>';
@@ -349,21 +358,10 @@
                         const reps = s.finishedCount || 0;
                         const target = s.targetCount || 0;
                         const cap = s.capacity || 0;
-                        const detail = s.trainingInfoDetail || {};
-
-                        // Use actual weight from trainingInfoDetail (per-rep array)
                         let weightDisplay = '-';
                         let weightNote = '';
-                        let wArr = null;
-                        if (isUnilateral && s.leftRight === 1 && detail.leftWeights && detail.leftWeights.length > 0) {
-                            wArr = detail.leftWeights;
-                        } else if (isUnilateral && s.leftRight === 2 && detail.rightWeights && detail.rightWeights.length > 0) {
-                            wArr = detail.rightWeights;
-                        } else if (detail.weights && detail.weights.length > 0) {
-                            wArr = detail.weights;
-                        }
-
-                        if (wArr) {
+                        const wArr = HistorySets.resistance(s, ex);
+                        if (wArr.length) {
                             const unique = [...new Set(wArr)];
                             if (unique.length === 1) {
                                 weightDisplay = `${fmtWeight(unique[0])} ${unitLabel}`;
@@ -415,6 +413,14 @@
                 }
             }
 
+            const telemetry = HistorySets.telemetry(ex);
+            const facts = HistorySets.facts(telemetry, unitLabel);
+            const marks = HistorySets.marks(ex);
+            const charts = HistorySets.chart('Power', 'W', telemetry.power, telemetry.breaks)
+                + HistorySets.chart('Resistance', unitLabel, [{ name: 'Resistance', values: telemetry.load }], telemetry.breaks);
+            const extraHtml = charts || facts.length ? `<div class="px-3 py-2 border-b border-gray-700/50">${charts ? `<div class="grid sm:grid-cols-2 gap-3">${charts}</div>` : ''}
+                <p class="text-xs text-gray-400 mt-1">${facts.join(' · ')}</p></div>` : '';
+
             card.innerHTML = `
                 <div class="p-3 flex items-center gap-3 border-b border-gray-700/50">
                     <div class="flex-grow">
@@ -423,15 +429,17 @@
                             ${ratingHtml}
                         </div>
                         <div class="flex gap-3 mt-0.5">
-                            <span class="text-xs text-gray-400">${sets.length} set${sets.length !== 1 ? 's' : ''}${isTimer ? ' · timer' : ''}</span>
+                            <span class="text-xs text-gray-400">${sets.length} set${sets.length !== 1 ? 's' : ''}${isVita ? ' · timed' : isTimer ? ' · timer' : ''}</span>
                             ${!isTimer && totalCap > 0 ? `<span class="text-xs text-green-400">${Math.round(totalCap).toLocaleString()} ${unitLabel} vol</span>` : ''}
                             ${!isTimer && ex.maxWeight ? `<span class="text-xs text-blue-400">max ${fmtWeight(ex.maxWeight)} ${unitLabel}</span>` : ''}
                         </div>
+                        ${marks.scores.length || marks.records.length ? `<p class="text-xs text-gray-400 mt-0.5">${marks.scores.join(' · ')}${marks.records.map(n => ` <span class="px-1 rounded bg-yellow-500/20 text-yellow-300">Record: ${n}</span>`).join('')}</p>` : ''}
                     </div>
                     <a href="/exercise/${ex.actionLibraryGroupId}" target="_blank" class="text-gray-500 hover:text-blue-400 transition flex-shrink-0" title="View exercise">
                         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg>
                     </a>
                 </div>
+                ${extraHtml}
                 ${setsHtml}
             `;
             container.appendChild(card);

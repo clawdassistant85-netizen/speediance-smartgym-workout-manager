@@ -5,12 +5,13 @@ All HTTP calls are mocked.
 import json
 import sys
 import os
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
 # Make sure the project root is on the path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from api_client import SpeedianceClient, SpeedianceProtocolError
+from api_client import SpeedianceClient, SpeedianceProtocolError, SpeedianceVersionError
 
 
 def _make_client():
@@ -85,6 +86,57 @@ class TestRequestFlow(unittest.TestCase):
         self.assertEqual(headers['App_type'], 'SOFTWARE')
         self.assertEqual(headers['App_user_id'], 'test_user')
         self.assertEqual(headers['Token'], 'test_token')
+
+    def test_vita_workout_detail_uses_supported_app_version(self):
+        client = _make_client()
+        workout = {'actionLibraryList': [{'groupId': 455212933054465, 'completionMethod': 5}]}
+        client.session.request.return_value = _make_api_response({'code': 0, 'data': workout})
+
+        self.assertEqual(client.get_workout_detail('VITA'), workout)
+        headers = client.session.request.call_args.kwargs['headers']
+        self.assertGreaterEqual(int(headers['Versioncode']), 40400)
+
+    def test_vita_library_refreshes_old_cache_and_saves_variant(self):
+        client = _make_client()
+        group = 455212933054465
+        vita = {'id': group, 'title': 'Vita Pull', 'completionMethod': 5, 'dataStatType': 6,
+                'actionLibraryList': [{'id': 1234}]}
+        client.session.request.side_effect = [
+            _make_api_response({'code': 0, 'data': [{'id': 1, 'name': 'Training'}]}),
+            _make_api_response({'code': 0, 'data': [{'actionLibraryGroupList': [{'id': group}]}]}),
+            _make_api_response({'code': 0, 'data': [vita]}),
+            _make_api_response({'code': 0, 'data': [vita]}),
+            _make_detail_response(group, 1234),
+            _mock_save_response(),
+        ]
+        with tempfile.TemporaryDirectory() as client.base_dir:
+            with open(os.path.join(client.base_dir, 'library_cache_v2_device1_allow0.json'), 'w') as old:
+                json.dump([{'id': 1, 'title': 'Old library without Vita'}], old)
+            client.library_cache_file = client._get_library_cache_file()
+            client.library_cache = client._load_library_cache()
+            library = client.get_library()
+            self.assertEqual([ex['id'] for ex in library], [group])
+            self.assertEqual(client._load_library_cache(), library)
+
+        client.save_workout('Test', [{'groupId': group, 'data_stat_type': 6,
+                                      'sets': [{'reps': 20, 'weight': 5, 'unit': 'sec'}]}])
+        payload = client.session.request.call_args.kwargs['json']
+        self.assertEqual(payload['actionLibraryList'][0]['actionLibraryId'], 1234)
+        for call in client.session.request.call_args_list:
+            self.assertGreaterEqual(int(call.kwargs['headers']['Versioncode']), 40400)
+
+    def test_version_gate_does_not_cache_incomplete_library(self):
+        client = _make_client()
+        client._save_library_cache = MagicMock()
+        tabs = _make_api_response({'code': 0, 'data': [{'id': 1, 'name': 'Training'}]})
+        rejected = _make_api_response({'code': 98, 'message': 'Please upgrade the APP version'})
+        for responses in ([rejected], [tabs, rejected]):
+            with self.subTest(requests=len(responses)):
+                client.session.request.side_effect = responses
+                with self.assertRaisesRegex(SpeedianceVersionError, 'code 98'):
+                    client.get_library()
+                client._save_library_cache.assert_not_called()
+                self.assertIsNone(client.library_cache)
 
     def test_calendar_protocol_error_is_raised(self):
         client = _make_client()
