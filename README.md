@@ -35,6 +35,8 @@ Credit to [ANPC86/SmartGymWorkoutManager](https://github.com/ANPC86/SmartGymWork
 
 This public fork adds the OpenClaw / Aria-specific pieces needed for agent-readable fitness automation without publishing credentials, cached vendor payloads, or personal exports.
 
+Background on why this fork exists — using reverse-engineered Speediance endpoints with AI agents instead of waiting on an official API — is in the write-up on TobyOnFitnessTech: [Why Official APIs Are Not Enough for Your Fitness Data Ecosystem](https://tobyonfitnesstech.com/blog/apis-are-not-enough-speediance-whoop-garmin-and-your-data/).
+
 ---
 
 ## Current Changes and Features
